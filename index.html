@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>DCA Planner (No-Build v2)</title>
+<style>
+  :root{--bg:#f8fafc;--panel:#ffffff;--ink:#0f172a;--muted:#64748b;--line:#e2e8f0;--accent:#0ea5e9;}
+  *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+  .wrap{max-width:1100px;margin:0 auto;padding:24px}
+  h1{font-size:28px;margin:0 0 8px}
+  .muted{color:var(--muted)}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;box-shadow:0 2px 12px rgba(2,8,23,.04)}
+  .section{padding:16px 18px}
+  .grid{display:grid;gap:14px}
+  .grid-4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .grid-3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  label{font-size:12px;color:var(--muted);display:block;margin-bottom:6px}
+  input[type=text],input[type=number]{width:100%;height:40px;border:1px solid var(--line);border-radius:10px;padding:0 10px;background:#fff}
+  input[type=checkbox]{transform:scale(1.1)}
+  .row{display:flex;gap:8px;align-items:center}
+  .btn{height:40px;padding:0 12px;border:1px solid var(--line);background:#fff;border-radius:10px;cursor:pointer}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .btn.ghost{background:transparent}
+  .table-wrap{overflow:auto}
+  table{width:100%;border-collapse:collapse;font-size:14px}
+  thead{background:#f1f5f9}
+  th,td{padding:8px;border-bottom:1px solid var(--line);text-align:right}
+  th:first-child,td:first-child,th:nth-child(2),td:nth-child(2){text-align:left}
+  tfoot td{font-weight:600}
+  .pill{height:40px;display:flex;align-items:center;padding:0 10px;border:1px solid var(--line);border-radius:10px;background:#fff}
+  .note{background:#f1f5f9;border-radius:10px;padding:10px;color:#334155}
+  .footer{color:var(--muted);text-align:center;padding:24px 0;font-size:12px}
+  .error{color:#b91c1c}
+  .slider{width:100%}
+  .small{font-size:12px}
+  .hint{font-size:12px;color:#0f766e}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="row" style="justify-content:space-between;align-items:flex-end;flex-wrap:wrap;gap:12px">
+    <div>
+      <h1>DCA Planner</h1>
+      <div class="muted small">Plan monthly dollar‑cost‑averaged buys with an optional reserve. Prices can be typed or imported from a CSV link (<code>symbol,price</code>).</div>
+    </div>
+    <div class="row">
+      <button id="demoBtn" class="btn">Demo data</button>
+      <button id="saveBtn" class="btn">Save</button>
+    </div>
+  </header>
+
+  <section class="card section grid grid-4">
+    <div>
+      <label>Currency</label>
+      <input id="currency" type="text" value="EUR"/>
+    </div>
+    <div>
+      <label>Monthly budget</label>
+      <input id="budget" type="number" value="1600"/>
+    </div>
+    <div>
+      <label class="row" style="justify-content:space-between">Reserve % <span id="reservePctLbl" class="muted">20%</span></label>
+      <input id="reservePct" class="slider" type="range" min="0" max="80" step="1" value="20"/>
+    </div>
+    <div>
+      <label>Investable this month</label>
+      <div id="investable" class="pill">€0.00</div>
+    </div>
+
+    <div class="grid grid-3" style="grid-column:1/-1">
+      <div style="grid-column:1/3">
+        <label>Price source (CSV URL, optional)</label>
+        <input id="priceUrl" type="text" placeholder="https://.../prices.csv"/>
+        <div class="small muted" style="margin-top:6px">Tip: Google Sheets → File → Share → Publish to web → CSV with headers <code>symbol,price</code>.</div>
+      </div>
+      <div class="row" style="align-items:end">
+        <button id="importBtn" class="btn">Import prices</button>
+      </div>
+    </div>
+
+    <div class="row" style="grid-column:1/-1">
+      <input id="roundLots" type="checkbox" checked/>
+      <label for="roundLots" style="margin:0 0 0 6px">Prefer whole shares (unless row allows fractional)</label>
+    </div>
+
+    <div id="importError" class="error small" style="grid-column:1/-1;display:none"></div>
+  </section>
+
+  <section class="card section">
+    <div class="row" style="margin-bottom:10px;flex-wrap:wrap">
+      <div class="row" style="flex:1 1 320px">
+        <input id="quickSymbol" type="text" placeholder="Quick add: e.g., ARM, AAPL, MSFT" />
+        <button id="quickAddBtn" class="btn">Add by symbol</button>
+      </div>
+      <span class="hint">Hint: enter the ticker and click “Add by symbol”, then paste a price or import from your CSV.</span>
+    </div>
+
+    <div class="table-wrap">
+      <table id="stocksTable">
+        <thead>
+          <tr>
+            <th>Symbol</th>
+            <th>Name</th>
+            <th>Price</th>
+            <th>Target %</th>
+            <th>Fractional?</th>
+            <th>Alloc</th>
+            <th>Shares</th>
+            <th>Spend</th>
+            <th>Leftover</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+        <tfoot>
+          <tr>
+            <td colspan="3"></td>
+            <td class="muted" style="text-align:right">Weights total</td>
+            <td id="weightsTotal" style="text-align:right">0%</td>
+            <td id="investableFoot" style="text-align:right"></td>
+            <td></td>
+            <td id="totalSpend" style="text-align:right"></td>
+            <td id="totalLeftover" style="text-align:right"></td>
+            <td></td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+    <div style="margin-top:10px">
+      <button id="addBtn" class="btn">Add stock</button>
+    </div>
+  </section>
+
+  <section class="card section">
+    <div class="note small">
+      <strong>How to use:</strong>
+      <ol>
+        <li>Set your monthly budget and reserve.</li>
+        <li>Add tickers and target weights (they’ll be normalized automatically).</li>
+        <li>Type prices or paste a CSV URL and click <em>Import prices</em>.</li>
+        <li>Tick fractional for symbols your broker allows.</li>
+        <li>Click <em>Save</em> to store your setup in this browser.</li>
+      </ol>
+      For automatic prices, use a Google Sheet published as CSV (see instructions below).
+    </div>
+  </section>
+
+  <div class="footer">Made for your monthly DCA flow • <span id="year"></span></div>
+</div>
+
+<script>
+// --- Polyfills ---
+if (!(window.crypto && window.crypto.randomUUID)) {
+  window.crypto = window.crypto || {};
+  window.crypto.randomUUID = function () {
+    const s = [], hex = '0123456789abcdef';
+    for (let i=0;i<36;i++) s[i] = hex[Math.floor(Math.random()*16)];
+    s[14] = '4'; s[19] = hex[(parseInt(s[19],16)&0x3)|0x8];
+    s[8]=s[13]=s[18]=s[23]='-';
+    return s.join('');
+  };
+}
+
+const $ = (id) => document.getElementById(id);
+const LS_KEY = "dca_planner_simple_v2";
+
+function fmt(n, currency) {
+  if (!isFinite(n)) return "—";
+  try { return new Intl.NumberFormat(undefined, {style:'currency', currency}).format(n); }
+  catch { return (n||0).toFixed(2); }
+}
+
+function parseCsv(text){
+  const lines = text.split(/\r?\n/).filter(Boolean);
+  const map = {};
+  for(const line of lines){
+    const parts = line.split(/,|;|\t/).map(s=>s.trim());
+    if(parts.length>=2){
+      const sym = parts[0].toUpperCase();
+      const val = Number((parts[1]||'').replace(/[^0-9.\-]/g,''));
+      if(sym && isFinite(val)) map[sym]=val;
+    }
+  }
+  return map;
+}
+
+function loadState(){
+  try{ return JSON.parse(localStorage.getItem(LS_KEY)) || null; }catch{return null;}
+}
+function saveState(state){
+  localStorage.setItem(LS_KEY, JSON.stringify(state));
+}
+
+const state = loadState() || {
+  currency: "EUR",
+  budget: 1600,
+  reservePct: 20,
+  priceUrl: "",
+  roundLots: true,
+  rows: [
+    {id: crypto.randomUUID(), symbol:"ARM", name:"Arm Holdings", price:0, targetWeight:25, fractional:false}
+  ]
+};
+
+function newRow(symbol=""){
+  return { id: crypto.randomUUID(), symbol, name: "", price: 0, targetWeight: 0, fractional: false };
+}
+
+function render(){
+  $("currency").value = state.currency;
+  $("budget").value = state.budget;
+  $("reservePct").value = state.reservePct;
+  $("reservePctLbl").textContent = state.reservePct + "%";
+  $("priceUrl").value = state.priceUrl || "";
+  $("roundLots").checked = !!state.roundLots;
+  $("year").textContent = new Date().getFullYear();
+
+  const investable = state.budget * (1 - (Math.max(0, Math.min(100, state.reservePct))/100));
+  $("investable").textContent = fmt(investable, state.currency);
+  $("investableFoot").textContent = fmt(investable, state.currency);
+
+  const totalWeight = state.rows.reduce((a,r)=>a+(Number(r.targetWeight)||0),0);
+  $("weightsTotal").textContent = (Math.round(totalWeight*100)/100) + "%";
+
+  const norm = totalWeight ? state.rows.map(r=>({id:r.id, w:(Number(r.targetWeight)||0)/totalWeight})) : state.rows.map(r=>({id:r.id,w:0}));
+
+  const tbody = $("rows");
+  tbody.innerHTML = "";
+  let spendSum = 0;
+
+  state.rows.forEach((r, idx)=>{
+    const w = norm[idx]?.w || 0;
+    const alloc = investable * w;
+    const price = Math.max(0, Number(r.price)||0);
+    const fractional = !!r.fractional || !state.roundLots;
+    const shares = price>0 ? (fractional ? alloc/price : Math.floor(alloc/price)) : 0;
+    const spend = (shares * price);
+    const leftover = alloc - spend;
+    spendSum += spend;
+
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><input type="text" value="${r.symbol||""}" style="width:110px" /></td>
+      <td><input type="text" value="${r.name||""}" style="width:220px" /></td>
+      <td><input type="number" value="${r.price||0}" step="0.0001" style="width:110px;text-align:right" /></td>
+      <td>
+        <input type="number" value="${r.targetWeight||0}" style="width:80px;text-align:right" />
+        <input type="range" min="0" max="100" step="1" value="${r.targetWeight||0}" style="width:140px;margin-left:8px;vertical-align:middle"/>
+      </td>
+      <td style="text-align:center"><input type="checkbox" ${r.fractional?'checked':''}/></td>
+      <td>${fmt(alloc, state.currency)}</td>
+      <td style="text-align:right">${(fractional?shares.toFixed(4):Math.floor(shares)).toString()}</td>
+      <td>${fmt(spend, state.currency)}</td>
+      <td>${fmt(leftover, state.currency)}</td>
+      <td><button class="btn ghost" title="Remove">✕</button></td>
+    `;
+
+    const cells = tr.querySelectorAll("td");
+    const symI = cells[0].querySelector("input");
+    const nameI = cells[1].querySelector("input");
+    const priceI = cells[2].querySelector("input");
+    const weightI = cells[3].querySelectorAll("input")[0];
+    const sliderI = cells[3].querySelectorAll("input")[1];
+    const fracI = cells[4].querySelector("input");
+    const removeB = cells[9].querySelector("button");
+
+    symI.addEventListener("input", ()=>{ r.symbol = (symI.value||"").toUpperCase(); saveAndRender(); });
+    nameI.addEventListener("input", ()=>{ r.name = nameI.value; saveAndRender(); });
+    priceI.addEventListener("input", ()=>{ r.price = Number(priceI.value)||0; saveAndRender(); });
+    weightI.addEventListener("input", ()=>{ r.targetWeight = Math.max(0, Math.min(100, Number(weightI.value)||0)); sliderI.value = r.targetWeight; saveAndRender(); });
+    sliderI.addEventListener("input", ()=>{ r.targetWeight = Number(sliderI.value)||0; weightI.value = r.targetWeight; saveAndRender(); });
+    fracI.addEventListener("change", ()=>{ r.fractional = !!fracI.checked; saveAndRender(); });
+    removeB.addEventListener("click", ()=>{ state.rows = state.rows.filter(x=>x.id!==r.id); saveAndRender(); });
+
+    tbody.appendChild(tr);
+  });
+
+  $("totalSpend").textContent = fmt(spendSum, state.currency);
+  $("totalLeftover").textContent = fmt(investable - spendSum, state.currency);
+}
+
+function saveAndRender(){
+  saveState(state);
+  render();
+}
+
+// --- Global controls ---
+$("currency").addEventListener("input", ()=>{ state.currency = $("currency").value.toUpperCase(); saveAndRender(); });
+$("budget").addEventListener("input", ()=>{ state.budget = Number($("budget").value)||0; saveAndRender(); });
+$("reservePct").addEventListener("input", ()=>{ state.reservePct = Number($("reservePct").value)||0; saveAndRender(); });
+$("priceUrl").addEventListener("input", ()=>{ state.priceUrl = $("priceUrl").value||""; saveAndRender(); });
+$("roundLots").addEventListener("change", ()=>{ state.roundLots = $("roundLots").checked; saveAndRender(); });
+
+$("addBtn").addEventListener("click", ()=>{
+  state.rows.push(newRow(""));
+  saveAndRender();
+});
+$("quickAddBtn").addEventListener("click", ()=>{
+  const s = ($("quickSymbol").value||"").trim().toUpperCase();
+  if(!s){ $("quickSymbol").focus(); return; }
+  state.rows.push(newRow(s));
+  $("quickSymbol").value = "";
+  saveAndRender();
+});
+
+$("saveBtn").addEventListener("click", ()=>{ saveState(state); alert("Saved to this browser."); });
+$("demoBtn").addEventListener("click", ()=>{
+  state.currency = "EUR"; state.budget = 1600; state.reservePct = 20; state.priceUrl = ""; state.roundLots = true;
+  state.rows = [
+    newRow("ARM"), newRow("NVDA"), newRow("AAPL"), newRow("GOOGL")
+  ];
+  state.rows[0].name="Arm Holdings"; state.rows[0].price=120; state.rows[0].targetWeight=25; state.rows[0].fractional=false;
+  state.rows[1].name="NVIDIA"; state.rows[1].price=105; state.rows[1].targetWeight=25;
+  state.rows[2].name="Apple"; state.rows[2].price=210; state.rows[2].targetWeight=25; state.rows[2].fractional=true;
+  state.rows[3].name="Alphabet"; state.rows[3].price=160; state.rows[3].targetWeight=25; state.rows[3].fractional=true;
+  saveAndRender();
+});
+
+$("importBtn").addEventListener("click", async ()=>{
+  const url = (state.priceUrl||"").trim();
+  if(!url){ $("importError").style.display='block'; $("importError").textContent="Please enter a CSV URL."; return; }
+  $("importError").style.display='none'; $("importError").textContent="";
+  try{
+    const res = await fetch(url, {cache:"no-store"});
+    if(!res.ok) throw new Error("HTTP "+res.status);
+    const text = await res.text();
+    const map = parseCsv(text);
+    state.rows.forEach(r=>{
+      const key = (r.symbol||"").toUpperCase();
+      if(map[key]!=null) r.price = map[key];
+    });
+    saveAndRender();
+    alert("Prices imported.");
+  }catch(e){
+    $("importError").style.display='block';
+    $("importError").textContent = "Couldn't import prices. " + (e && e.message ? e.message : e);
+  }
+});
+
+render();
+</script>
+</body>
+</html>
